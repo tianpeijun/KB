@@ -1,0 +1,16 @@
+# Internal enterprise documents & generated data — never publish
+sourcedata/
+targetdata/
+
+# Environment-specific config (CloudFront domain of the image bucket)
+cf_domain.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+.vscode/

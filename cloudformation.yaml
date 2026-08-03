@@ -1,0 +1,261 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Reolink IT 知识库助手
+  架构：S3 + CloudFront（前端）+ EC2（API，仅 CloudFront 可访问）
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+
+  AppBucket:
+    Type: String
+    Default: reolink-kb-sourcedata
+
+  KBId:
+    Type: String
+    Description: Bedrock Knowledge Base ID used by server.py (printed by deploy_kb.py)
+
+# CloudFront 全球边缘节点 Managed Prefix List（us-east-1）
+# 用于限制 EC2 SG 只接受来自 CloudFront 的流量
+Mappings:
+  CloudFront:
+    us-east-1:
+      PrefixListId: pl-3b927c52
+
+Resources:
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # 1. 前端静态资源：S3 + CloudFront OAC
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${AWS::StackName}-frontend-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${FrontendBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}'
+
+  # OAC（替代旧的 OAI）
+  FrontendOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-oac'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # 2. EC2 后端
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-ec2-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AppAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*'
+                  # Inference profile routes across us-east-1/us-east-2/us-west-2,
+                  # so foundation-model permission must cover all regions
+                  - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku*'
+              - Sid: KBRetrieve
+                Effect: Allow
+                Action: bedrock:Retrieve
+                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*'
+              - Sid: S3AppFiles
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:aws:s3:::${AppBucket}/app/*'
+      # SSM Session Manager（无需 SSH，安全登录）
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  AppInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref AppRole]
+
+  # EC2 SG：只允许来自 CloudFront 的流量（端口 8000，直连 uvicorn，无需 nginx）
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow port 8000 from CloudFront only
+      SecurityGroupIngress:
+        - Description: uvicorn from CloudFront edge nodes
+          IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourcePrefixListId: !FindInMap [CloudFront, !Ref 'AWS::Region', PrefixListId]
+      # 出站全放通（需要访问 Bedrock / S3 API）
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-ec2-sg'
+
+  AppInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Sub '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref AppInstanceProfile
+      SecurityGroupIds: [!Ref AppSecurityGroup]
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-api'
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          exec >> /var/log/userdata.log 2>&1
+          echo "=== $(date) 开始 UserData ==="
+
+          dnf install -y python3 python3-pip
+
+          # Download server.py first (system aws cli still intact at this point)
+          mkdir -p /opt/reolink-kb
+          aws s3 cp s3://${AppBucket}/app/server.py /opt/reolink-kb/
+
+          # Use a venv to avoid polluting system site-packages
+          # (system-wide pip install breaks the preinstalled aws cli's urllib3)
+          python3 -m venv /opt/reolink-kb/venv
+          /opt/reolink-kb/venv/bin/pip install --quiet --upgrade pip
+          /opt/reolink-kb/venv/bin/pip install --quiet fastapi "uvicorn[standard]" boto3
+          chown -R ec2-user:ec2-user /opt/reolink-kb
+
+          cat > /etc/systemd/system/reolink-kb.service << 'EOF'
+          [Unit]
+          Description=Reolink IT KB
+          After=network.target
+          [Service]
+          User=ec2-user
+          WorkingDirectory=/opt/reolink-kb
+          ExecStart=/opt/reolink-kb/venv/bin/python server.py
+          Restart=always
+          RestartSec=5
+          Environment=AWS_DEFAULT_REGION=us-east-1
+          Environment=KB_ID=${KBId}
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+
+          systemctl daemon-reload
+          systemctl enable --now reolink-kb
+          echo "=== $(date) UserData 完成 ==="
+
+  AppEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: !Ref AppInstance
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-eip'
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # 3. CloudFront Distribution（单一入口）
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    DependsOn: AppEIP
+    Properties:
+      DistributionConfig:
+        Comment: Reolink IT KB
+        Enabled: true
+        HttpVersion: http2
+        PriceClass: PriceClass_All
+        DefaultRootObject: index.html
+
+        Origins:
+          # Origin 1：S3 前端
+          - Id: s3-frontend
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            S3OriginConfig: {}
+            OriginAccessControlId: !Ref FrontendOAC
+
+          # Origin 2：EC2 API（CloudFront → uvicorn:8000，无 nginx 中转）
+          # CloudFront origin must be a DNS name (not raw IP),
+          # so build the EC2 public DNS from the EIP: ec2-1-2-3-4.compute-1.amazonaws.com
+          - Id: ec2-api
+            DomainName: !Join
+              - ''
+              - - 'ec2-'
+                - !Join ['-', !Split ['.', !Ref AppEIP]]
+                - '.compute-1.amazonaws.com'
+            CustomOriginConfig:
+              HTTPPort: 8000
+              OriginProtocolPolicy: http-only
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+
+        # 默认行为：S3 静态文件
+        DefaultCacheBehavior:
+          TargetOriginId: s3-frontend
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6  # CachingOptimized
+          AllowedMethods: [GET, HEAD]
+
+        # /api/* 路由到 EC2（禁用缓存，支持 SSE）
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: ec2-api
+            ViewerProtocolPolicy: https-only
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad        # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # AllViewer
+            AllowedMethods: [DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT]
+            Compress: false   # SSE 不压缩
+
+Outputs:
+  AppURL:
+    Description: 应用访问地址（CloudFront HTTPS）
+    Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+
+  FrontendBucket:
+    Description: 上传 index.html 的目标 Bucket
+    Value: !Ref FrontendBucket
+
+  InstanceId:
+    Description: EC2 实例 ID（用于 SSM 登录）
+    Value: !Ref AppInstance
+
+  SSMLogin:
+    Description: SSM 安全登录命令
+    Value: !Sub 'aws ssm start-session --target ${AppInstance} --region ${AWS::Region}'

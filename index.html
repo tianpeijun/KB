@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+  <title>Reolink IT 知识库助手</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f0f2f5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    header {
+      background: #1a1a2e;
+      color: #fff;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      flex-shrink: 0;
+    }
+    header .logo {
+      width: 32px;
+      height: 32px;
+      background: #e63946;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 16px;
+      letter-spacing: -1px;
+    }
+    header h1 { font-size: 18px; font-weight: 600; }
+    header span {
+      margin-left: auto;
+      font-size: 12px;
+      color: #8892b0;
+      background: #16213e;
+      padding: 4px 10px;
+      border-radius: 12px;
+    }
+
+    /* ── Chat area ── */
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Welcome */
+    .welcome {
+      text-align: center;
+      padding: 48px 24px;
+      color: #6b7280;
+    }
+    .welcome h2 { font-size: 22px; color: #374151; margin-bottom: 8px; }
+    .welcome p  { font-size: 14px; line-height: 1.6; }
+    .welcome .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 20px;
+    }
+    .welcome .chip {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 20px;
+      padding: 8px 16px;
+      font-size: 13px;
+      color: #374151;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .welcome .chip:hover {
+      background: #e63946;
+      color: #fff;
+      border-color: #e63946;
+    }
+
+    /* Message row */
+    .msg-row {
+      display: flex;
+      gap: 10px;
+      max-width: 860px;
+      width: 100%;
+      align-self: center;
+    }
+    .msg-row.user { flex-direction: row-reverse; }
+
+    /* Avatar */
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .avatar.user-av { background: #e63946; color: #fff; }
+    .avatar.ai-av   { background: #1a1a2e; color: #fff; }
+
+    /* Bubble */
+    .bubble {
+      max-width: calc(100% - 44px);
+      padding: 12px 16px;
+      border-radius: 16px;
+      line-height: 1.6;
+      font-size: 14px;
+    }
+    .user .bubble {
+      background: #e63946;
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .ai .bubble {
+      background: #fff;
+      color: #1f2937;
+      border-bottom-left-radius: 4px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+
+    /* Markdown 样式 */
+    .ai .bubble h1, .ai .bubble h2, .ai .bubble h3 {
+      margin: 12px 0 6px;
+      color: #111827;
+    }
+    .ai .bubble h2 { font-size: 16px; }
+    .ai .bubble h3 { font-size: 14px; }
+    .ai .bubble p  { margin: 6px 0; }
+    .ai .bubble ul, .ai .bubble ol {
+      padding-left: 20px;
+      margin: 6px 0;
+    }
+    .ai .bubble li { margin: 4px 0; }
+    .ai .bubble code {
+      background: #f3f4f6;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-family: "SF Mono", Consolas, monospace;
+    }
+    .ai .bubble pre {
+      background: #1f2937;
+      color: #e5e7eb;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    .ai .bubble pre code { background: none; color: inherit; padding: 0; }
+    .ai .bubble strong { color: #111827; }
+
+    /* 图片 */
+    .ai .bubble img {
+      max-width: 100%;
+      border-radius: 8px;
+      margin: 10px 0;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.12);
+      display: block;
+      cursor: zoom-in;
+    }
+
+    /* 来源区域 */
+    .sources {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid #f3f4f6;
+    }
+    .sources-title {
+      font-size: 11px;
+      color: #9ca3af;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .source-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #f9fafb;
+      border-radius: 8px;
+      border-left: 3px solid #e63946;
+      margin-bottom: 6px;
+      cursor: default;
+    }
+    .source-item:last-child { margin-bottom: 0; }
+    .source-icon { font-size: 14px; flex-shrink: 0; padding-top: 1px; }
+    .source-body { flex: 1; min-width: 0; }
+    .source-doc {
+      font-size: 12px;
+      font-weight: 600;
+      color: #374151;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .source-chunk {
+      font-size: 11px;
+      color: #9ca3af;
+      margin-top: 1px;
+    }
+    .source-snippet {
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 4px;
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Loading */
+    .loading .bubble {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #9ca3af;
+      font-size: 13px;
+    }
+    .dots span {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      background: #d1d5db;
+      border-radius: 50%;
+      animation: bounce 1.2s infinite;
+    }
+    .dots span:nth-child(2) { animation-delay: 0.2s; }
+    .dots span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes bounce {
+      0%, 60%, 100% { transform: translateY(0); }
+      30% { transform: translateY(-6px); }
+    }
+
+    /* Error */
+    .error .bubble {
+      background: #fef2f2;
+      color: #dc2626;
+      border: 1px solid #fecaca;
+    }
+
+    /* ── Input area ── */
+    #input-area {
+      background: #fff;
+      border-top: 1px solid #e5e7eb;
+      padding: 16px;
+      flex-shrink: 0;
+    }
+    .input-wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    textarea {
+      flex: 1;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 14px;
+      font-family: inherit;
+      resize: none;
+      outline: none;
+      line-height: 1.5;
+      max-height: 140px;
+      transition: border-color 0.15s;
+    }
+    textarea:focus { border-color: #e63946; }
+    textarea::placeholder { color: #9ca3af; }
+    textarea:disabled {
+      background: #f9fafb;
+      color: #9ca3af;
+      cursor: not-allowed;
+    }
+
+    button#send {
+      background: #e63946;
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      width: 44px;
+      height: 44px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button#send:hover  { background: #c1121f; }
+    button#send:active { transform: scale(0.95); }
+    button#send:disabled { background: #d1d5db; cursor: not-allowed; transform: none; }
+
+    /* 流式光标 */
+    .cursor {
+      display: inline-block;
+      animation: blink 0.7s step-end infinite;
+      font-weight: 300;
+      color: #9ca3af;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* ── Lightbox ── */
+    #lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.85);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-out;
+    }
+    #lightbox.show { display: flex; }
+    #lightbox img {
+      max-width: 90vw;
+      max-height: 90vh;
+      border-radius: 8px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">R</div>
+  <h1>IT 知识库助手</h1>
+  <span>Powered by AWS Bedrock</span>
+</header>
+
+<div id="chat">
+  <div class="welcome" id="welcome">
+    <h2>你好，有什么 IT 问题需要帮助？</h2>
+    <p>我可以回答关于 VPN、远程桌面、打印机安装、文件服务器等问题</p>
+    <div class="chips">
+      <div class="chip" onclick="sendChip(this)">VPN 连接不上怎么办？</div>
+      <div class="chip" onclick="sendChip(this)">如何用 Mac 连接文件服务器？</div>
+      <div class="chip" onclick="sendChip(this)">打印机安装步骤</div>
+      <div class="chip" onclick="sendChip(this)">JumpServer 手机怎么用？</div>
+      <div class="chip" onclick="sendChip(this)">远程桌面连接教程</div>
+    </div>
+  </div>
+</div>
+
+<div id="input-area">
+  <div class="input-wrap">
+    <textarea id="question" rows="1" placeholder="输入你的 IT 问题..." maxlength="500"></textarea>
+    <button id="send" onclick="sendMessage()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <line x1="22" y1="2" x2="11" y2="13"></line>
+        <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<!-- Lightbox -->
+<div id="lightbox" onclick="closeLightbox()">
+  <img id="lightbox-img" src="" alt="">
+</div>
+
+<script>
+  const chat     = document.getElementById('chat');
+  const textarea = document.getElementById('question');
+  const sendBtn  = document.getElementById('send');
+  let   loading  = false;
+
+  // marked：用默认 image 渲染（不覆盖，避免 v9 token 结构差异导致 href=undefined）
+  marked.use({ breaks: true, gfm: true });
+
+  // 给 marked 渲染出的 img 加样式 + 点击放大（DOM 后处理，不依赖 renderer）
+  function applyImgStyles(container) {
+    container.querySelectorAll('img').forEach(img => {
+      // 兜底：LLM 偶尔会编造未解析的占位符（IMG_2 / IMG_001.png），
+      // src 不是 http(s) 的一律移除，避免 403 破图
+      const src = img.getAttribute('src') || '';
+      if (!/^https?:\/\//.test(src)) { img.remove(); return; }
+      img.classList.add('kb-img');
+      img.style.cursor = 'zoom-in';
+    });
+  }
+
+  // 图片点击放大（事件委托）
+  chat.addEventListener('click', e => {
+    if (e.target.tagName === 'IMG' && e.target.closest('.bubble')) openLightbox(e.target);
+  });
+
+  // 自动调整 textarea 高度
+  textarea.addEventListener('input', () => {
+    textarea.style.height = 'auto';
+    textarea.style.height = Math.min(textarea.scrollHeight, 140) + 'px';
+  });
+
+  // Enter 发送，Shift+Enter 换行
+  textarea.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  function sendChip(el) {
+    textarea.value = el.textContent;
+    sendMessage();
+  }
+
+  function appendMsg(role, content, sources = []) {
+    const row = document.createElement('div');
+    row.className = `msg-row ${role}`;
+
+    const av  = document.createElement('div');
+    av.className = `avatar ${role === 'user' ? 'user-av' : 'ai-av'}`;
+    av.textContent = role === 'user' ? '我' : 'AI';
+
+    const bub = document.createElement('div');
+    bub.className = 'bubble';
+
+    if (role === 'user') {
+      bub.textContent = content;
+    } else if (content === '__loading__') {
+      row.classList.add('loading');
+      bub.innerHTML = `<div class="dots"><span></span><span></span><span></span></div> 正在查询...`;
+    } else if (content === '__error__') {
+      row.classList.add('error');
+      bub.textContent = sources; // sources 参数复用为错误信息
+    } else {
+      bub.innerHTML = marked.parse(content);
+      if (sources.length > 0) {
+        const src = document.createElement('div');
+        src.className = 'sources';
+        // 去重（同一文档多个 chunk 只显示一次文档名）
+        const seen = new Set();
+        const items = sources.filter(s => {
+          if (seen.has(s.doc)) return false;
+          seen.add(s.doc);
+          return true;
+        });
+        src.innerHTML = `<div class="sources-title">📄 参考来源</div>` +
+          items.map(s => `
+            <div class="source-item">
+              <span class="source-icon">📋</span>
+              <div class="source-body">
+                <div class="source-doc">${s.doc}</div>
+                ${s.chunk ? `<div class="source-chunk">${s.chunk}</div>` : ''}
+                ${s.text ? `<div class="source-snippet">${s.text.replace(/\[.*?\]/g,'').replace(/!\[.*?\]\(.*?\)/g,'[截图]').trim()}</div>` : ''}
+              </div>
+            </div>`
+          ).join('');
+        bub.appendChild(src);
+      }
+    }
+
+    row.appendChild(av);
+    row.appendChild(bub);
+    chat.appendChild(row);
+    chat.scrollTop = chat.scrollHeight;
+    return row;
+  }
+
+  async function sendMessage() {
+    const q = textarea.value.trim();
+    if (!q || loading) return;
+
+    // 隐藏欢迎
+    const welcome = document.getElementById('welcome');
+    if (welcome) welcome.remove();
+
+    appendMsg('user', q);
+    textarea.value = '';
+    textarea.style.height = 'auto';
+    textarea.disabled = true;
+    sendBtn.disabled = true;
+    loading = true;
+
+    // 创建 AI 消息行（流式填充）
+    const aiRow = document.createElement('div');
+    aiRow.className = 'msg-row ai';
+    const aiAv  = document.createElement('div');
+    aiAv.className = 'avatar ai-av';
+    aiAv.textContent = 'AI';
+    const aiBub = document.createElement('div');
+    aiBub.className = 'bubble';
+    aiBub.innerHTML = `<div class="dots"><span></span><span></span><span></span></div>`;
+    aiRow.appendChild(aiAv);
+    aiRow.appendChild(aiBub);
+    chat.appendChild(aiRow);
+    chat.scrollTop = chat.scrollHeight;
+
+    let fullText  = '';
+    let sources   = [];
+    let imgMap    = {};   // IMG_n placeholder -> real (pre-encoded) image URL
+    let streaming = false;  // 第一段文字到达后去掉 loading dots
+
+    // 渲染来源区块
+    function renderSources() {
+      const existing = aiBub.querySelector('.sources');
+      if (existing) existing.remove();
+      if (!sources.length) return;
+      const seen  = new Set();
+      const items = sources.filter(s => { if (seen.has(s.doc)) return false; seen.add(s.doc); return true; });
+      const div   = document.createElement('div');
+      div.className = 'sources';
+      div.innerHTML = `<div class="sources-title">📄 参考来源</div>` +
+        items.map(s => `
+          <div class="source-item">
+            <span class="source-icon">📋</span>
+            <div class="source-body">
+              <div class="source-doc">${s.doc}</div>
+              ${s.chunk ? `<div class="source-chunk">${s.chunk}</div>` : ''}
+              ${s.text  ? `<div class="source-snippet">${s.text.replace(/\[.*?\]/g,'').replace(/!\[.*?\]\(.*?\)/g,'[截图]').trim()}</div>` : ''}
+            </div>
+          </div>`).join('');
+      aiBub.appendChild(div);
+    }
+
+    // 获取或创建内容容器
+    function getContentDiv() {
+      return aiBub.querySelector('.stream-content') || (() => {
+        const d = document.createElement('div');
+        d.className = 'stream-content';
+        aiBub.insertBefore(d, aiBub.firstChild);
+        return d;
+      })();
+    }
+
+    // 流式更新（纯文本 + 光标）——每次调用都让出主线程，保证 DOM 刷新
+    function updateStream() {
+      return new Promise(resolve => requestAnimationFrame(() => {
+        const d = getContentDiv();
+        d.innerHTML =
+          fullText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+          + '<span class="cursor">▋</span>';
+        chat.scrollTop = chat.scrollHeight;
+        resolve();
+      }));
+    }
+
+    // 判断是否为拒答（安全兜底）
+    function isRefusal(text) {
+      return text.includes('只能回答 IT 运维') ||
+             text.includes('只能回答IT运维') ||
+             text.includes('请联系相关部门');
+    }
+
+    // 把 IMG_n 占位符换回真实 URL（服务端已做好 URL 编码，无需再 encode）
+    function resolveImgPlaceholders(text) {
+      return text.replace(/\((IMG_\d+)\)/g, (m, token) => imgMap[token] ? `(${imgMap[token]})` : m);
+    }
+
+    // 完成时渲染完整 Markdown（含图片）
+    function renderFinal() {
+      const d = getContentDiv();
+      d.innerHTML = marked.parse(resolveImgPlaceholders(fullText));
+      applyImgStyles(d);
+      // 拒答时隐藏来源（无关来源不应展示）
+      if (isRefusal(fullText)) {
+        aiBub.querySelector('.sources')?.remove();
+      }
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    try {
+      const res = await fetch('/api/ask', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ question: q })
+      });
+
+      if (!res.ok) {
+        aiBub.innerHTML = `<span style="color:#dc2626">请求失败，请稍后重试</span>`;
+      } else {
+        const reader  = res.body.getReader();
+        const decoder = new TextDecoder();
+        let   buf     = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop();  // 保留不完整的最后一行
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const payload = JSON.parse(line.slice(6));
+
+            if (payload.type === 'sources') {
+              sources = payload.data;
+              // 来源暂不渲染，等生成完成后判断是否为拒答再决定是否显示
+
+            } else if (payload.type === 'images') {
+              imgMap = payload.data;
+
+            } else if (payload.type === 'text') {
+              if (!streaming) {
+                aiBub.querySelector('.dots')?.remove();
+                streaming = true;
+              }
+              fullText += payload.data;
+              await updateStream();   // 每个 chunk 都触发一次 DOM 刷新
+
+            } else if (payload.type === 'done') {
+              renderFinal();
+              if (!isRefusal(fullText)) renderSources();
+
+            } else if (payload.type === 'error') {
+              aiBub.innerHTML = `<span style="color:#dc2626">${payload.data}</span>`;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      aiBub.innerHTML = `<span style="color:#dc2626">网络错误，请检查服务是否正常运行</span>`;
+    }
+
+    textarea.disabled = false;
+    sendBtn.disabled = false;
+    loading = false;
+    textarea.focus();
+  }
+
+  // Lightbox
+  function openLightbox(img) {
+    const lb = document.getElementById('lightbox');
+    document.getElementById('lightbox-img').src = img.src;
+    lb.classList.add('show');
+  }
+  function closeLightbox() {
+    document.getElementById('lightbox').classList.remove('show');
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeLightbox();
+  });
+</script>
+</body>
+</html>
